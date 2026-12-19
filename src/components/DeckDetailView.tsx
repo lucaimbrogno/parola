@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   Play,
   Plus,
+  RotateCcw,
   Search,
   Shuffle,
   Trash2,
@@ -25,7 +26,7 @@ interface DeckDetailViewProps {
   isCustomList: boolean;
   progressMap: Record<string, CardProgress>;
   onBack: () => void;
-  onStartPractice: (mode: "srs" | "quick") => void;
+  onStartPractice: (mode: "srs" | "quick" | "refresher") => void;
   onAddWord?: (payload: {
     word: string;
     translation: string;
@@ -280,33 +281,50 @@ export function DeckDetailView({
           </button>
         </div>
 
-        {/* Custom list add/import controls */}
-        {isCustomList && (
-          <div className="flex items-center gap-2 pt-1 border-t border-stone-100 dark:border-stone-800">
-            <button
-              type="button"
-              onClick={() => {
-                setShowAddForm((v) => !v);
-                setShowImportForm(false);
-              }}
-              className="text-xs font-medium text-teal-700 dark:text-teal-400 inline-flex items-center gap-1 py-1"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Add word
-            </button>
-            <span className="text-stone-300 dark:text-stone-700">·</span>
-            <button
-              type="button"
-              onClick={() => {
-                setShowImportForm((v) => !v);
-                setShowAddForm(false);
-                setImportMsg(null);
-              }}
-              className="text-xs font-medium text-stone-600 dark:text-stone-300 inline-flex items-center gap-1 py-1"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              Bulk import
-            </button>
+        {/* Quiet secondary links: Refresher (only when mastered words exist) + custom list actions */}
+        {(summary.mastered > 0 || isCustomList) && (
+          <div className="flex items-center flex-wrap gap-x-2.5 gap-y-1 pt-1 border-t border-stone-100 dark:border-stone-800">
+            {summary.mastered > 0 && (
+              <button
+                type="button"
+                onClick={() => onStartPractice("refresher")}
+                className="text-xs font-medium text-stone-500 hover:text-teal-700 dark:text-stone-400 dark:hover:text-teal-300 inline-flex items-center gap-1 py-1 transition"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Refresh mastered ({summary.mastered})
+              </button>
+            )}
+            {summary.mastered > 0 && isCustomList && (
+              <span className="text-stone-300 dark:text-stone-700">·</span>
+            )}
+            {isCustomList && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAddForm((v) => !v);
+                    setShowImportForm(false);
+                  }}
+                  className="text-xs font-medium text-teal-700 dark:text-teal-400 inline-flex items-center gap-1 py-1"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add word
+                </button>
+                <span className="text-stone-300 dark:text-stone-700">·</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowImportForm((v) => !v);
+                    setShowAddForm(false);
+                    setImportMsg(null);
+                  }}
+                  className="text-xs font-medium text-stone-600 dark:text-stone-300 inline-flex items-center gap-1 py-1"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Bulk import
+                </button>
+              </>
+            )}
           </div>
         )}
       </section>

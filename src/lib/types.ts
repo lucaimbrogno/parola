@@ -88,6 +88,7 @@ export interface UserPreferences {
   direction: PracticeDirection;
   sessionSize: number;
   autoAudio: boolean;
+  maxIntervalDays: number; // 0 = no cap
 }
 
 export interface DailyActivity {

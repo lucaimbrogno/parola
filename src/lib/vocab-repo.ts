@@ -24,6 +24,7 @@ const DEFAULT_PREFS: UserPreferences = {
   direction: "en-it",
   sessionSize: 20,
   autoAudio: false,
+  maxIntervalDays: 90,
 };
 
 function validLevel(v: unknown): v is CefrLevel {
@@ -38,8 +39,9 @@ export async function getUserPreferences(
     direction: string;
     session_size: number;
     auto_audio: boolean;
+    max_interval_days: number;
   }>(
-    `select selected_levels, direction, session_size, auto_audio
+    `select selected_levels, direction, session_size, auto_audio, max_interval_days
      from user_preferences where user_id = $1`,
     [userId],
   );
@@ -49,11 +51,17 @@ export async function getUserPreferences(
     ? r.selected_levels.filter(validLevel)
     : DEFAULT_PREFS.selectedLevels;
 
+  const rawMax = Number(r.max_interval_days);
+  const maxIntervalDays = Number.isFinite(rawMax)
+    ? Math.min(3650, Math.max(0, Math.round(rawMax)))
+    : 90;
+
   return {
     selectedLevels: rawLevels.length > 0 ? rawLevels : ["A1"],
     direction: r.direction === "it-en" ? "it-en" : "en-it",
     sessionSize: Math.min(100, Math.max(5, Number(r.session_size) || 20)),
     autoAudio: Boolean(r.auto_audio),
+    maxIntervalDays,
   };
 }
 
@@ -78,16 +86,21 @@ export async function saveUserPreferences(
       typeof patch.autoAudio === "boolean"
         ? patch.autoAudio
         : current.autoAudio,
+    maxIntervalDays:
+      typeof patch.maxIntervalDays === "number"
+        ? Math.min(3650, Math.max(0, Math.round(patch.maxIntervalDays)))
+        : current.maxIntervalDays,
   };
 
   await sql(
-    `insert into user_preferences (user_id, selected_levels, direction, session_size, auto_audio, updated_at)
-     values ($1, $2::jsonb, $3, $4, $5, now())
+    `insert into user_preferences (user_id, selected_levels, direction, session_size, auto_audio, max_interval_days, updated_at)
+     values ($1, $2::jsonb, $3, $4, $5, $6, now())
      on conflict (user_id) do update set
        selected_levels = excluded.selected_levels,
        direction = excluded.direction,
        session_size = excluded.session_size,
        auto_audio = excluded.auto_audio,
+       max_interval_days = excluded.max_interval_days,
        updated_at = now()`,
     [
       userId,
@@ -95,6 +108,7 @@ export async function saveUserPreferences(
       next.direction,
       next.sessionSize,
       next.autoAudio,
+      next.maxIntervalDays,
     ],
   );
   return next;
@@ -456,27 +470,30 @@ export async function recordReview(
 
   let updatedProgress: CardProgress | null = null;
   if (input.mode === "srs") {
-    const existingRows = await sql<{
-      card_key: string;
-      source: string;
-      cefr_level: string | null;
-      reps: number;
-      lapses: number;
-      streak: number;
-      ease: number;
-      interval_days: number;
-      stability_days: number;
-      last_rating: number;
-      problem_score: number;
-      due_at: string;
-      last_reviewed_at: string;
-    }>(
-      `select card_key, source, cefr_level, reps, lapses, streak, ease,
-              interval_days, stability_days, last_rating, problem_score,
-              due_at, last_reviewed_at
-       from card_progress where user_id = $1 and card_key = $2`,
-      [userId, input.cardKey],
-    );
+    const [prefs, existingRows] = await Promise.all([
+      getUserPreferences(userId),
+      sql<{
+        card_key: string;
+        source: string;
+        cefr_level: string | null;
+        reps: number;
+        lapses: number;
+        streak: number;
+        ease: number;
+        interval_days: number;
+        stability_days: number;
+        last_rating: number;
+        problem_score: number;
+        due_at: string;
+        last_reviewed_at: string;
+      }>(
+        `select card_key, source, cefr_level, reps, lapses, streak, ease,
+                interval_days, stability_days, last_rating, problem_score,
+                due_at, last_reviewed_at
+         from card_progress where user_id = $1 and card_key = $2`,
+        [userId, input.cardKey],
+      ),
+    ]);
 
     const prev: CardProgress | null =
       existingRows.length > 0
@@ -505,6 +522,7 @@ export async function recordReview(
       cefrLevel: input.cefrLevel,
       previous: prev,
       rating: input.rating,
+      maxIntervalDays: prefs.maxIntervalDays,
       now,
     });
 

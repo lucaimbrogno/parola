@@ -12,7 +12,11 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { computeNextProgress, selectNextSrsCard } from "@/lib/srs";
+import {
+  computeNextProgress,
+  selectNextRefresherCard,
+  selectNextSrsCard,
+} from "@/lib/srs";
 import type {
   CardProgress,
   PracticeDirection,
@@ -26,7 +30,7 @@ import { formatItalianWithArticle, speakItalian } from "@/lib/wordbank-client";
 interface PracticeViewProps {
   deckTitle: string;
   cards: StudyCard[];
-  mode: "srs" | "quick";
+  mode: "srs" | "quick" | "refresher";
   progressMap: Record<string, CardProgress>;
   preferences: UserPreferences;
   stats: VocabStats;
@@ -73,6 +77,13 @@ export function PracticeView({
         const candidates =
           cards.length > 1 ? cards.filter((c) => c.cardKey !== last) : cards;
         return candidates[Math.floor(Math.random() * candidates.length)] ?? null;
+      }
+      if (mode === "refresher") {
+        return selectNextRefresherCard(
+          cards,
+          overrideProgress ?? progressMap,
+          nextRecent,
+        );
       }
       return selectNextSrsCard(cards, overrideProgress ?? progressMap, nextRecent);
     },
@@ -143,6 +154,7 @@ export function PracticeView({
         cefrLevel: rated.level,
         previous: progressMap[rated.cardKey] ?? null,
         rating,
+        maxIntervalDays: preferences.maxIntervalDays,
       });
       const nextProgressMap = { ...progressMap, [rated.cardKey]: optimistic };
       onRateCard(rated, rating, "srs");
@@ -154,9 +166,19 @@ export function PracticeView({
         return;
       }
 
-      const nextRecent = [...recentKeys.slice(-8), rated.cardKey];
+      const nextRecent =
+        mode === "refresher"
+          ? [...recentKeys, rated.cardKey]
+          : [...recentKeys.slice(-8), rated.cardKey];
       setRecentKeys(nextRecent);
-      setCurrentCard(pickNextCard(nextRecent, nextProgressMap));
+      const nextCard = pickNextCard(nextRecent, nextProgressMap);
+      if (!nextCard) {
+        setSessionDone(true);
+        setRevealed(false);
+        setShowExample(false);
+        return;
+      }
+      setCurrentCard(nextCard);
       setRevealed(false);
       setShowExample(false);
     },
@@ -165,7 +187,9 @@ export function PracticeView({
       sessionRatings,
       progressMap,
       onRateCard,
+      preferences.maxIntervalDays,
       preferences.sessionSize,
+      mode,
       recentKeys,
       pickNextCard,
     ],
@@ -217,7 +241,7 @@ export function PracticeView({
         e.preventDefault();
         setShowExample((v) => !v);
       } else if (
-        mode === "srs" &&
+        mode !== "quick" &&
         revealed &&
         ["1", "2", "3", "4", "5"].includes(e.key)
       ) {
@@ -230,7 +254,7 @@ export function PracticeView({
   }, [currentCard, sessionDone, revealed, mode, handleRate, handleQuickNext]);
 
   const progressPct = useMemo(() => {
-    if (mode !== "srs") return 0;
+    if (mode === "quick") return 0;
     return Math.min(
       100,
       Math.round((sessionRatings.length / preferences.sessionSize) * 100),
@@ -410,7 +434,7 @@ export function PracticeView({
       {currentCard && (
         <div className="rounded-2xl bg-white dark:bg-stone-900 border border-stone-200/90 dark:border-stone-800 shadow-xs p-4 sm:p-5 space-y-5">
           {/* Thin progress bar at top of card */}
-          {mode === "srs" && (
+          {mode !== "quick" && (
             <div className="h-1.5 w-full rounded-full bg-stone-100 dark:bg-stone-800 overflow-hidden">
               <div
                 className="h-full rounded-full bg-teal-600 dark:bg-teal-400 transition-all duration-300"

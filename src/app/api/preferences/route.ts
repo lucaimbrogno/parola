@@ -25,6 +25,10 @@ export async function PUT(request: Request) {
     sessionSize:
       typeof body.sessionSize === "number" ? body.sessionSize : undefined,
     autoAudio: typeof body.autoAudio === "boolean" ? body.autoAudio : undefined,
+    maxIntervalDays:
+      typeof body.maxIntervalDays === "number"
+        ? body.maxIntervalDays
+        : undefined,
   });
 
   return NextResponse.json({ preferences });

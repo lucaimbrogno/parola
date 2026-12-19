@@ -33,7 +33,7 @@ import {
 type Screen =
   | { kind: "home" }
   | { kind: "deck"; deck: SelectedDeck }
-  | { kind: "practice"; deck: SelectedDeck; mode: "srs" | "quick" }
+  | { kind: "practice"; deck: SelectedDeck; mode: "srs" | "quick" | "refresher" }
   | { kind: "stats" };
 
 const LEVEL_SUBTITLES: Record<CefrLevel, string> = {
@@ -53,6 +53,7 @@ const EMPTY_STATE: AppStatePayload = {
     direction: "en-it",
     sessionSize: 20,
     autoAudio: false,
+    maxIntervalDays: 90,
   },
   lists: [],
   progress: {},
@@ -262,6 +263,7 @@ export function ParolaApp() {
             cefrLevel: card.level,
             previous: prev.progress[card.cardKey] ?? null,
             rating,
+            maxIntervalDays: prev.preferences.maxIntervalDays,
           });
           return {
             ...prev,
@@ -535,7 +537,11 @@ export function ParolaApp() {
 
         {screen.kind === "practice" && (
           <PracticeView
-            deckTitle={activeDeckInfo.title}
+            deckTitle={
+              screen.mode === "refresher"
+                ? `${activeDeckInfo.title} · Refresher`
+                : activeDeckInfo.title
+            }
             cards={activeDeckInfo.cards}
             mode={screen.mode}
             progressMap={appState.progress}

@@ -4,6 +4,7 @@ import {
   isMastered,
   isProblemWord,
   predictRetentionIn14Days,
+  selectNextRefresherCard,
   selectNextSrsCard,
 } from "./srs";
 import type { CardProgress, StudyCard } from "./types";
@@ -150,5 +151,107 @@ describe("Parola 1-to-5 SRS engine", () => {
 
     const next = selectNextSrsCard(cards, progressMap, [], baseNow);
     expect(next?.cardKey).toBe("wb:due");
+  });
+
+  it("caps review intervals to maxIntervalDays when configured", () => {
+    const strong: CardProgress = {
+      cardKey: "wb:casa",
+      source: "wordbank",
+      cefrLevel: "A1",
+      reps: 5,
+      lapses: 0,
+      streak: 5,
+      ease: 2.8,
+      intervalDays: 60,
+      stabilityDays: 90,
+      lastRating: 5,
+      problemScore: 0,
+      dueAt: baseNow.toISOString(),
+      lastReviewedAt: baseNow.toISOString(),
+    };
+
+    const capped = computeNextProgress({
+      cardKey: "wb:casa",
+      source: "wordbank",
+      cefrLevel: "A1",
+      previous: strong,
+      rating: 5,
+      maxIntervalDays: 90,
+      now: baseNow,
+    });
+    expect(capped.intervalDays).toBe(90);
+
+    const uncapped = computeNextProgress({
+      cardKey: "wb:casa",
+      source: "wordbank",
+      cefrLevel: "A1",
+      previous: strong,
+      rating: 5,
+      maxIntervalDays: 0,
+      now: baseNow,
+    });
+    expect(uncapped.intervalDays).toBeGreaterThan(90);
+  });
+
+  it("picks the oldest-reviewed mastered card first in refresher mode", () => {
+    const cards: StudyCard[] = [
+      {
+        cardKey: "wb:recent",
+        source: "wordbank",
+        word: "recente",
+        translation: "recent",
+        level: "A1",
+        pos: "adjective",
+        exampleIt: "",
+        exampleEn: "",
+      },
+      {
+        cardKey: "wb:oldest",
+        source: "wordbank",
+        word: "vecchio",
+        translation: "old",
+        level: "A1",
+        pos: "adjective",
+        exampleIt: "",
+        exampleEn: "",
+      },
+    ];
+    const progressMap: Record<string, CardProgress> = {
+      "wb:recent": {
+        cardKey: "wb:recent",
+        source: "wordbank",
+        cefrLevel: "A1",
+        reps: 3,
+        lapses: 0,
+        streak: 3,
+        ease: 2.6,
+        intervalDays: 14,
+        stabilityDays: 20,
+        lastRating: 5,
+        problemScore: 0,
+        dueAt: "2027-01-01T00:00:00.000Z",
+        lastReviewedAt: "2026-12-18T00:00:00.000Z",
+      },
+      "wb:oldest": {
+        cardKey: "wb:oldest",
+        source: "wordbank",
+        cefrLevel: "A1",
+        reps: 3,
+        lapses: 0,
+        streak: 3,
+        ease: 2.6,
+        intervalDays: 30,
+        stabilityDays: 40,
+        lastRating: 5,
+        problemScore: 0,
+        dueAt: "2027-01-10T00:00:00.000Z",
+        lastReviewedAt: "2026-11-01T00:00:00.000Z",
+      },
+    };
+
+    const first = selectNextRefresherCard(cards, progressMap, []);
+    expect(first?.cardKey).toBe("wb:oldest");
+    const second = selectNextRefresherCard(cards, progressMap, ["wb:oldest"]);
+    expect(second?.cardKey).toBe("wb:recent");
   });
 });

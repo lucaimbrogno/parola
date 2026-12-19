@@ -163,29 +163,63 @@ export function StatsView({
         </div>
       </section>
 
-      {/* Session length setting */}
-      <section className="rounded-2xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 p-4 flex items-center justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-semibold">Cards per round</h3>
-          <p className="text-xs text-stone-500 dark:text-stone-400">
-            How many ratings before showing a round summary
-          </p>
+      {/* Settings */}
+      <section className="rounded-2xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 divide-y divide-stone-100 dark:divide-stone-800">
+        <div className="p-4 flex items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold">Cards per round</h3>
+            <p className="text-xs text-stone-500 dark:text-stone-400">
+              Ratings before showing a round summary
+            </p>
+          </div>
+          <div className="inline-flex gap-1">
+            {[10, 20, 30, 50].map((n) => (
+              <button
+                key={n}
+                type="button"
+                onClick={() => onUpdatePreferences({ sessionSize: n })}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-medium tabular-nums transition ${
+                  preferences.sessionSize === n
+                    ? "bg-teal-700 text-white"
+                    : "bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300"
+                }`}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
         </div>
-        <div className="inline-flex gap-1">
-          {[10, 20, 30, 50].map((n) => (
-            <button
-              key={n}
-              type="button"
-              onClick={() => onUpdatePreferences({ sessionSize: n })}
-              className={`px-2.5 py-1.5 rounded-xl text-xs font-medium tabular-nums transition ${
-                preferences.sessionSize === n
-                  ? "bg-teal-700 text-white"
-                  : "bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300"
-              }`}
-            >
-              {n}
-            </button>
-          ))}
+
+        <div className="p-4 flex items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold">Max review gap</h3>
+            <p className="text-xs text-stone-500 dark:text-stone-400">
+              Cap how long mastered words can stay hidden
+            </p>
+          </div>
+          <div className="inline-flex gap-1">
+            {(
+              [
+                [60, "60d"],
+                [90, "90d"],
+                [180, "180d"],
+                [0, "Off"],
+              ] as const
+            ).map(([days, label]) => (
+              <button
+                key={days}
+                type="button"
+                onClick={() => onUpdatePreferences({ maxIntervalDays: days })}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-medium tabular-nums transition ${
+                  preferences.maxIntervalDays === days
+                    ? "bg-teal-700 text-white"
+                    : "bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       </section>
 

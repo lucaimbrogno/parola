@@ -40,6 +40,7 @@ export interface ReviewComputationInput {
   cefrLevel: CefrLevel | null;
   previous: CardProgress | null;
   rating: Rating;
+  maxIntervalDays?: number; // 0 or undefined = no cap
   now?: Date;
 }
 
@@ -145,6 +146,16 @@ export function computeNextProgress(input: ReviewComputationInput): CardProgress
     }
     const decay = streak >= 2 ? 2.6 : 1.5;
     problemScore = Math.max(0, prevProblem - decay);
+    dueMs = now.getTime() + intervalDays * MS_PER_DAY;
+  }
+
+  const capDays =
+    typeof input.maxIntervalDays === "number" && input.maxIntervalDays > 0
+      ? input.maxIntervalDays
+      : null;
+
+  if (capDays !== null && rating >= 3 && intervalDays > capDays) {
+    intervalDays = capDays;
     dueMs = now.getTime() + intervalDays * MS_PER_DAY;
   }
 
@@ -289,6 +300,34 @@ export function selectNextSrsCard(
   upcoming.sort((a, b) => a.dueMs - b.dueMs);
   const nonRepeat = upcoming.find((u) => u.card.cardKey !== lastSeen);
   return nonRepeat?.card ?? upcoming[0]?.card ?? null;
+}
+
+/**
+ * Picks the mastered card reviewed longest ago (skipping recently seen cards
+ * in the current refresher round) so old mastered words get spot-checked.
+ */
+export function selectNextRefresherCard(
+  pool: StudyCard[],
+  progressMap: Record<string, CardProgress>,
+  seenThisSession: string[],
+): StudyCard | null {
+  const seenSet = new Set(seenThisSession);
+  const mastered: Array<{ card: StudyCard; lastMs: number }> = [];
+
+  for (const card of pool) {
+    const p = progressMap[card.cardKey];
+    if (!p || !isMastered(p)) continue;
+    mastered.push({
+      card,
+      lastMs: new Date(p.lastReviewedAt).getTime(),
+    });
+  }
+
+  if (mastered.length === 0) return null;
+  mastered.sort((a, b) => a.lastMs - b.lastMs);
+
+  const fresh = mastered.find((m) => !seenSet.has(m.card.cardKey));
+  return fresh?.card ?? mastered[0].card;
 }
 
 function round2(n: number): number {
