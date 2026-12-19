@@ -1,0 +1,17 @@
+{
+  "language": "it",
+  "languageName": "Italian",
+  "totalWords": 16887,
+  "levels": {
+    "A1": 626,
+    "A2": 1884,
+    "B1": 5094,
+    "B2": 6649,
+    "C1": 2597,
+    "C2": 37
+  },
+  "sources": [
+    "vbvss199/Language-Learning-decks (Italian CEFR flashcards)",
+    "natema/wordhoard v0.1.0 (Italian noun grammatical genders)"
+  ]
+}
