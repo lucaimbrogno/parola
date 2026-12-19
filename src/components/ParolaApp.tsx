@@ -2,39 +2,48 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import {
-  BarChart3,
-  Layers,
-  ListChecks,
-  LogOut,
-  Moon,
-  Sun,
-} from "lucide-react";
+import { ArrowLeft, BarChart3, LogOut, Moon, Sun } from "lucide-react";
 import { useTheme } from "./ThemeProvider";
-import { PracticeView, type QuickScope } from "./PracticeView";
-import { ListsView } from "./ListsView";
+import { DecksHomeView, type SelectedDeck } from "./DecksHomeView";
+import { DeckDetailView } from "./DeckDetailView";
+import { PracticeView } from "./PracticeView";
 import { StatsView } from "./StatsView";
-import { computeNextProgress, isProblemWord } from "@/lib/srs";
+import { computeNextProgress, isMastered, isProblemWord } from "@/lib/srs";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
-import type {
-  AppStatePayload,
-  CardProgress,
-  CefrLevel,
-  CustomWordList,
-  Rating,
-  StudyCard,
-  UserPreferences,
-  WordBankEntry,
-  WordBankIndex,
+import {
+  CEFR_LEVELS,
+  type AppStatePayload,
+  type CardProgress,
+  type CefrLevel,
+  type CustomWordList,
+  type Rating,
+  type StudyCard,
+  type UserPreferences,
+  type WordBankEntry,
+  type WordBankIndex,
 } from "@/lib/types";
 import {
   customWordToStudyCard,
   fetchWordBankIndex,
+  fetchWordBankLevel,
   loadWordBankLevels,
   wordBankToStudyCard,
 } from "@/lib/wordbank-client";
 
-type Tab = "practice" | "lists" | "stats";
+type Screen =
+  | { kind: "home" }
+  | { kind: "deck"; deck: SelectedDeck }
+  | { kind: "practice"; deck: SelectedDeck; mode: "srs" | "quick" }
+  | { kind: "stats" };
+
+const LEVEL_SUBTITLES: Record<CefrLevel, string> = {
+  A1: "Italian WordBank · Beginner essentials",
+  A2: "Italian WordBank · Everyday basics",
+  B1: "Italian WordBank · Intermediate",
+  B2: "Italian WordBank · Upper intermediate",
+  C1: "Italian WordBank · Advanced",
+  C2: "Italian WordBank · Rare & nuanced",
+};
 
 const EMPTY_STATE: AppStatePayload = {
   authEnabled: false,
@@ -71,16 +80,13 @@ const EMPTY_STATE: AppStatePayload = {
 export function ParolaApp() {
   const router = useRouter();
   const { theme, mounted, toggleTheme } = useTheme();
-  const [tab, setTab] = useState<Tab>("practice");
+  const [screen, setScreen] = useState<Screen>({ kind: "home" });
   const [appState, setAppState] = useState<AppStatePayload>(EMPTY_STATE);
-  const [loadingState, setLoadingState] = useState(true);
   const [wordBankIndex, setWordBankIndex] = useState<WordBankIndex | null>(null);
-  const [wordBankEntries, setWordBankEntries] = useState<WordBankEntry[]>([]);
-  const [loadingWordBank, setLoadingWordBank] = useState(true);
-  const [practiceLaunch, setPracticeLaunch] = useState<{
-    mode: "srs" | "quick";
-    scope: QuickScope;
-  }>({ mode: "srs", scope: { kind: "active" } });
+  const [loadedLevels, setLoadedLevels] = useState<
+    Partial<Record<CefrLevel, WordBankEntry[]>>
+  >({});
+  const [loadingDeck, setLoadingDeck] = useState(false);
 
   const refreshState = useCallback(async () => {
     const res = await fetch("/api/state", { cache: "no-store" });
@@ -94,87 +100,142 @@ export function ParolaApp() {
   }, [router]);
 
   useEffect(() => {
-    Promise.all([
-      refreshState(),
-      fetchWordBankIndex()
-        .then(setWordBankIndex)
-        .catch(() => undefined),
-    ]).finally(() => setLoadingState(false));
+    void refreshState();
+    void fetchWordBankIndex()
+      .then(setWordBankIndex)
+      .catch(() => undefined);
   }, [refreshState]);
 
-  // Load selected CEFR levels whenever selectedLevels change
-  const selectedLevelsKey = appState.preferences.selectedLevels.join(",");
+  // Lazy-load the WordBank JSON needed for the selected deck
+  const activeDeck =
+    screen.kind === "deck" || screen.kind === "practice" ? screen.deck : null;
+
   useEffect(() => {
-    const levels = appState.preferences.selectedLevels;
-    if (levels.length === 0) {
-      setWordBankEntries([]);
-      setLoadingWordBank(false);
-      return;
+    if (!activeDeck) return;
+    if (activeDeck.kind === "level") {
+      const lvl = activeDeck.level;
+      if (loadedLevels[lvl]) return;
+      let cancelled = false;
+      setLoadingDeck(true);
+      fetchWordBankLevel(lvl)
+        .then((entries) => {
+          if (!cancelled) {
+            setLoadedLevels((prev) => ({ ...prev, [lvl]: entries }));
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingDeck(false);
+        });
+      return () => {
+        cancelled = true;
+      };
     }
-    let cancelled = false;
-    setLoadingWordBank(true);
-    loadWordBankLevels(levels)
-      .then((entries) => {
-        if (!cancelled) setWordBankEntries(entries);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingWordBank(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedLevelsKey, appState.preferences.selectedLevels]);
+
+    if (activeDeck.kind === "problem") {
+      const missing = CEFR_LEVELS.filter((l) => !loadedLevels[l]);
+      if (missing.length === 0) return;
+      let cancelled = false;
+      setLoadingDeck(true);
+      loadWordBankLevels(missing)
+        .then((entries) => {
+          if (cancelled) return;
+          const byLevel: Partial<Record<CefrLevel, WordBankEntry[]>> = {};
+          for (const l of missing) byLevel[l] = [];
+          for (const e of entries) byLevel[e.level]?.push(e);
+          setLoadedLevels((prev) => ({ ...prev, ...byLevel }));
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingDeck(false);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+  }, [activeDeck, loadedLevels]);
 
   const excludedSet = useMemo(
     () => new Set(appState.excludedKeys),
     [appState.excludedKeys],
   );
 
-  const customListCardsByListId = useMemo(() => {
-    const map: Record<string, StudyCard[]> = {};
+  const customMasteredByListId = useMemo(() => {
+    const map: Record<string, { mastered: number; practiced: number }> = {};
     for (const list of appState.lists) {
-      map[list.id] = list.words.map((w) => customWordToStudyCard(w, list));
+      let mastered = 0;
+      let practiced = 0;
+      for (const w of list.words) {
+        const p = appState.progress[`cw:${w.id}`];
+        if (!p) continue;
+        practiced += 1;
+        if (isMastered(p)) mastered += 1;
+      }
+      map[list.id] = { mastered, practiced };
     }
     return map;
-  }, [appState.lists]);
+  }, [appState.lists, appState.progress]);
 
-  const activePool = useMemo(() => {
-    const cards: StudyCard[] = [];
-    for (const entry of wordBankEntries) {
-      if (!excludedSet.has(entry.id)) {
-        cards.push(wordBankToStudyCard(entry));
+  const activeDeckInfo = useMemo<{
+    title: string;
+    subtitle: string;
+    cards: StudyCard[];
+    isCustomList: boolean;
+  }>(() => {
+    if (!activeDeck) {
+      return { title: "", subtitle: "", cards: [], isCustomList: false };
+    }
+    if (activeDeck.kind === "level") {
+      const entries = loadedLevels[activeDeck.level] ?? [];
+      const cards = entries
+        .filter((e) => !excludedSet.has(e.id))
+        .map(wordBankToStudyCard);
+      return {
+        title: `Italian ${activeDeck.level}`,
+        subtitle: LEVEL_SUBTITLES[activeDeck.level],
+        cards,
+        isCustomList: false,
+      };
+    }
+    if (activeDeck.kind === "custom") {
+      const list = appState.lists.find((l) => l.id === activeDeck.listId);
+      if (!list) {
+        return { title: "Word list", subtitle: "", cards: [], isCustomList: true };
+      }
+      return {
+        title: list.name,
+        subtitle: `Custom word list · ${list.words.length} ${
+          list.words.length === 1 ? "word" : "words"
+        }`,
+        cards: list.words.map((w) => customWordToStudyCard(w, list)),
+        isCustomList: true,
+      };
+    }
+
+    // Problem words across all loaded wordbank levels + custom lists
+    const allByKey = new Map<string, StudyCard>();
+    for (const lvl of CEFR_LEVELS) {
+      for (const e of loadedLevels[lvl] ?? []) {
+        if (!excludedSet.has(e.id)) allByKey.set(e.id, wordBankToStudyCard(e));
       }
     }
     for (const list of appState.lists) {
-      if (!list.isActive) continue;
       for (const w of list.words) {
-        cards.push(customWordToStudyCard(w, list));
+        allByKey.set(`cw:${w.id}`, customWordToStudyCard(w, list));
       }
     }
-    return cards;
-  }, [wordBankEntries, excludedSet, appState.lists]);
-
-  const problemCards = useMemo(() => {
-    const cardByKey = new Map<string, StudyCard>();
-    for (const c of activePool) cardByKey.set(c.cardKey, c);
-    for (const list of appState.lists) {
-      for (const w of list.words) {
-        const card = customWordToStudyCard(w, list);
-        cardByKey.set(card.cardKey, card);
-      }
-    }
-
     const problems: Array<{ card: StudyCard; score: number }> = [];
-    for (const prog of Object.values(appState.progress)) {
-      if (!isProblemWord(prog)) continue;
-      const card = cardByKey.get(prog.cardKey);
-      if (card) {
-        problems.push({ card, score: prog.problemScore });
-      }
+    for (const p of Object.values(appState.progress)) {
+      if (!isProblemWord(p)) continue;
+      const card = allByKey.get(p.cardKey);
+      if (card) problems.push({ card, score: p.problemScore });
     }
     problems.sort((a, b) => b.score - a.score);
-    return problems.map((p) => p.card);
-  }, [activePool, appState.lists, appState.progress]);
+    return {
+      title: "Problem words",
+      subtitle: "Words you rated 1 or 2 recently",
+      cards: problems.map((x) => x.card),
+      isCustomList: false,
+    };
+  }, [activeDeck, loadedLevels, excludedSet, appState.lists, appState.progress]);
 
   const handleUpdatePreferences = useCallback(
     (patch: Partial<UserPreferences>) => {
@@ -191,21 +252,8 @@ export function ParolaApp() {
     [],
   );
 
-  const handleToggleLevel = useCallback(
-    (level: CefrLevel) => {
-      const current = appState.preferences.selectedLevels;
-      const exists = current.includes(level);
-      const next = exists
-        ? current.filter((l) => l !== level)
-        : [...current, level];
-      handleUpdatePreferences({ selectedLevels: next });
-    },
-    [appState.preferences.selectedLevels, handleUpdatePreferences],
-  );
-
   const handleRateCard = useCallback(
     (card: StudyCard, rating: Rating, mode: "srs" | "quick") => {
-      // Optimistic local state update for instant zero-latency feel
       if (mode === "srs") {
         setAppState((prev) => {
           const nextProg = computeNextProgress({
@@ -239,16 +287,23 @@ export function ParolaApp() {
         }),
       })
         .then((res) => (res.ok ? res.json() : null))
-        .then((data: { progress: CardProgress | null; stats: AppStatePayload["stats"] } | null) => {
-          if (!data) return;
-          setAppState((prev) => ({
-            ...prev,
-            progress: data.progress
-              ? { ...prev.progress, [data.progress.cardKey]: data.progress }
-              : prev.progress,
-            stats: data.stats,
-          }));
-        });
+        .then(
+          (
+            data: {
+              progress: CardProgress | null;
+              stats: AppStatePayload["stats"];
+            } | null,
+          ) => {
+            if (!data) return;
+            setAppState((prev) => ({
+              ...prev,
+              progress: data.progress
+                ? { ...prev.progress, [data.progress.cardKey]: data.progress }
+                : prev.progress,
+              stats: data.stats,
+            }));
+          },
+        );
     },
     [appState.preferences.direction],
   );
@@ -292,28 +347,12 @@ export function ParolaApp() {
     [],
   );
 
-  const handleToggleListActive = useCallback(
-    async (listId: string, isActive: boolean) => {
-      setAppState((prev) => ({
-        ...prev,
-        lists: prev.lists.map((l) =>
-          l.id === listId ? { ...l, isActive } : l,
-        ),
-      }));
-      await fetch(`/api/lists/${encodeURIComponent(listId)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isActive }),
-      });
-    },
-    [],
-  );
-
   const handleDeleteList = useCallback(async (listId: string) => {
     setAppState((prev) => ({
       ...prev,
       lists: prev.lists.filter((l) => l.id !== listId),
     }));
+    setScreen({ kind: "home" });
     await fetch(`/api/lists/${encodeURIComponent(listId)}`, {
       method: "DELETE",
     });
@@ -339,8 +378,7 @@ export function ParolaApp() {
           body: JSON.stringify(payload),
         },
       );
-      if (!res.ok) return;
-      await refreshState();
+      if (res.ok) await refreshState();
     },
     [refreshState],
   );
@@ -366,21 +404,18 @@ export function ParolaApp() {
     [refreshState],
   );
 
-  const handleDeleteWord = useCallback(
-    async (wordId: string) => {
-      setAppState((prev) => ({
-        ...prev,
-        lists: prev.lists.map((l) => ({
-          ...l,
-          words: l.words.filter((w) => w.id !== wordId),
-        })),
-      }));
-      await fetch(`/api/words/${encodeURIComponent(wordId)}`, {
-        method: "DELETE",
-      });
-    },
-    [],
-  );
+  const handleDeleteWord = useCallback(async (wordId: string) => {
+    setAppState((prev) => ({
+      ...prev,
+      lists: prev.lists.map((l) => ({
+        ...l,
+        words: l.words.filter((w) => w.id !== wordId),
+      })),
+    }));
+    await fetch(`/api/words/${encodeURIComponent(wordId)}`, {
+      method: "DELETE",
+    });
+  }, []);
 
   async function handleSignOut() {
     const supabase = createBrowserSupabaseClient();
@@ -392,46 +427,53 @@ export function ParolaApp() {
   }
 
   return (
-    <div className="min-h-dvh flex flex-col max-w-xl mx-auto">
-      {/* Header */}
-      <header className="sticky top-0 z-20 safe-pt bg-stone-50/90 dark:bg-stone-950/90 backdrop-blur-md border-b border-stone-200/70 dark:border-stone-800/70 px-4 py-3 flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <div className="h-8 w-8 rounded-xl bg-teal-700 text-white font-bold text-sm flex items-center justify-center shadow-2xs">
+    <div className="min-h-dvh flex flex-col max-w-lg mx-auto">
+      {/* Minimal Header */}
+      <header className="sticky top-0 z-20 safe-pt bg-stone-50/90 dark:bg-stone-950/90 backdrop-blur-md px-4 py-3 flex items-center justify-between">
+        <button
+          type="button"
+          onClick={() => setScreen({ kind: "home" })}
+          className="flex items-center gap-2 text-left"
+        >
+          <span className="h-7 w-7 rounded-lg bg-teal-700 text-white font-bold text-xs flex items-center justify-center">
             P
-          </div>
-          <div>
-            <span className="font-semibold tracking-tight text-base">
-              Parola
-            </span>
-            <span className="ml-2 text-[11px] rounded-md bg-stone-200/70 dark:bg-stone-800 px-1.5 py-0.5 text-stone-600 dark:text-stone-300 font-medium">
-              IT
-            </span>
-          </div>
-        </div>
+          </span>
+          <span className="font-semibold tracking-tight text-base">Parola</span>
+        </button>
 
-        <div className="flex items-center gap-1.5">
-          {appState.stats.knowledgeScore > 0 && (
-            <button
-              type="button"
-              onClick={() => setTab("stats")}
-              className="rounded-xl bg-teal-50 dark:bg-teal-950/60 border border-teal-200/70 dark:border-teal-900 px-2.5 py-1 text-xs font-semibold text-teal-800 dark:text-teal-300 tabular-nums"
-              title="Knowledge score (14-day retention estimate)"
-            >
-              {appState.stats.knowledgeScore} words
-            </button>
-          )}
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() =>
+              setScreen((prev) =>
+                prev.kind === "stats" ? { kind: "home" } : { kind: "stats" },
+              )
+            }
+            aria-label="View stats"
+            title="Progress & stats"
+            className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium transition ${
+              screen.kind === "stats"
+                ? "bg-teal-700 text-white"
+                : "text-stone-600 dark:text-stone-300 hover:bg-stone-200/60 dark:hover:bg-stone-800"
+            }`}
+          >
+            <BarChart3 className="h-4 w-4" />
+            <span className="tabular-nums">{appState.stats.knowledgeScore}</span>
+          </button>
+
           <button
             type="button"
             onClick={toggleTheme}
-            aria-label="Toggle light and dark theme"
+            aria-label="Toggle theme"
             className="rounded-xl p-2 text-stone-500 hover:bg-stone-200/60 dark:text-stone-400 dark:hover:bg-stone-800 transition"
           >
             {mounted && theme === "dark" ? (
-              <Sun className="h-4.5 w-4.5" />
+              <Sun className="h-4 w-4" />
             ) : (
-              <Moon className="h-4.5 w-4.5" />
+              <Moon className="h-4 w-4" />
             )}
           </button>
+
           {appState.authEnabled && appState.user && (
             <button
               type="button"
@@ -439,100 +481,95 @@ export function ParolaApp() {
               title={`Sign out (${appState.user.email ?? appState.user.name})`}
               className="rounded-xl p-2 text-stone-500 hover:bg-stone-200/60 dark:text-stone-400 dark:hover:bg-stone-800 transition"
             >
-              <LogOut className="h-4.5 w-4.5" />
+              <LogOut className="h-4 w-4" />
             </button>
           )}
         </div>
       </header>
 
-      {/* Main content */}
-      <main className="flex-1 px-4 pt-4 pb-24">
-        {tab === "practice" && (
+      <main className="flex-1 px-4 pt-2 pb-10">
+        {screen.kind === "home" && (
+          <DecksHomeView
+            wordBankIndex={wordBankIndex}
+            lists={appState.lists}
+            stats={appState.stats}
+            customMasteredByListId={customMasteredByListId}
+            onSelectDeck={(deck) => setScreen({ kind: "deck", deck })}
+            onCreateList={handleCreateList}
+          />
+        )}
+
+        {screen.kind === "deck" && (() => {
+          const currentDeck = screen.deck;
+          const customListId =
+            currentDeck.kind === "custom" ? currentDeck.listId : null;
+          return (
+            <DeckDetailView
+              title={activeDeckInfo.title}
+              subtitle={activeDeckInfo.subtitle}
+              cards={activeDeckInfo.cards}
+              loading={loadingDeck}
+              isCustomList={activeDeckInfo.isCustomList}
+              progressMap={appState.progress}
+              onBack={() => setScreen({ kind: "home" })}
+              onStartPractice={(mode) =>
+                setScreen({ kind: "practice", deck: currentDeck, mode })
+              }
+              onAddWord={
+                customListId
+                  ? (payload) => handleAddWord(customListId, payload)
+                  : undefined
+              }
+              onBulkImport={
+                customListId
+                  ? (items) => handleBulkImport(customListId, items)
+                  : undefined
+              }
+              onDeleteWord={customListId ? handleDeleteWord : undefined}
+              onDeleteList={
+                customListId ? () => handleDeleteList(customListId) : undefined
+              }
+            />
+          );
+        })()}
+
+        {screen.kind === "practice" && (
           <PracticeView
-            pool={activePool}
-            problemCards={problemCards}
-            customListCardsByListId={customListCardsByListId}
+            deckTitle={activeDeckInfo.title}
+            cards={activeDeckInfo.cards}
+            mode={screen.mode}
             progressMap={appState.progress}
             preferences={appState.preferences}
             stats={appState.stats}
-            loadingPool={loadingState || loadingWordBank}
-            initialMode={practiceLaunch.mode}
-            initialQuickScope={practiceLaunch.scope}
+            onBack={() => setScreen({ kind: "deck", deck: screen.deck })}
             onUpdatePreferences={handleUpdatePreferences}
             onRateCard={handleRateCard}
             onExcludeCard={handleExcludeCard}
             onUndoExclude={handleRestoreExcluded}
-            onOpenLists={() => setTab("lists")}
           />
         )}
 
-        {tab === "lists" && (
-          <ListsView
-            wordBankIndex={wordBankIndex}
-            preferences={appState.preferences}
-            lists={appState.lists}
-            stats={appState.stats}
-            problemCards={problemCards}
-            onToggleLevel={handleToggleLevel}
-            onCreateList={handleCreateList}
-            onToggleListActive={handleToggleListActive}
-            onDeleteList={handleDeleteList}
-            onAddWord={handleAddWord}
-            onBulkImport={handleBulkImport}
-            onDeleteWord={handleDeleteWord}
-            onStartQuickReview={(scope) => {
-              setPracticeLaunch({ mode: "quick", scope });
-              setTab("practice");
-            }}
-          />
-        )}
-
-        {tab === "stats" && (
-          <StatsView
-            stats={appState.stats}
-            wordBankIndex={wordBankIndex}
-            preferences={appState.preferences}
-            excludedKeys={appState.excludedKeys}
-            onRestoreExcluded={handleRestoreExcluded}
-            onUpdatePreferences={handleUpdatePreferences}
-          />
+        {screen.kind === "stats" && (
+          <div className="space-y-4">
+            <button
+              type="button"
+              onClick={() => setScreen({ kind: "home" })}
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-50"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              All word lists
+            </button>
+            <StatsView
+              stats={appState.stats}
+              wordBankIndex={wordBankIndex}
+              preferences={appState.preferences}
+              excludedKeys={appState.excludedKeys}
+              onRestoreExcluded={handleRestoreExcluded}
+              onUpdatePreferences={handleUpdatePreferences}
+            />
+          </div>
         )}
       </main>
-
-      {/* Mobile bottom tab bar */}
-      <nav className="fixed bottom-0 inset-x-0 z-20 bg-white/95 dark:bg-stone-900/95 backdrop-blur-md border-t border-stone-200 dark:border-stone-800 safe-pb">
-        <div className="max-w-xl mx-auto grid grid-cols-3">
-          {(
-            [
-              { id: "practice", label: "Practice", icon: Layers },
-              { id: "lists", label: "Word lists", icon: ListChecks },
-              { id: "stats", label: "Stats", icon: BarChart3 },
-            ] as const
-          ).map(({ id, label, icon: Icon }) => {
-            const active = tab === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => {
-                  if (id === "practice") {
-                    setPracticeLaunch({ mode: "srs", scope: { kind: "active" } });
-                  }
-                  setTab(id);
-                }}
-                className={`flex flex-col items-center justify-center py-2.5 gap-1 text-[11px] font-medium transition ${
-                  active
-                    ? "text-teal-700 dark:text-teal-400"
-                    : "text-stone-400 dark:text-stone-500 hover:text-stone-700 dark:hover:text-stone-300"
-                }`}
-              >
-                <Icon className="h-5 w-5" />
-                <span>{label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
     </div>
   );
 }
